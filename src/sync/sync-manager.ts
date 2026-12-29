@@ -51,7 +51,6 @@ import { listFilesInObsFolder } from "./obsFolderLister";
 import { TokenStorage } from "./onedrive/auth/tokenStorage";
 import type { DeviceCodeResponse } from "./onedrive/auth/deviceCodeFlow";
 import {
-  isPasswordOk,
   getRemoteStates,
   getSyncPlanV3,
   doActualSyncV3,
@@ -64,7 +63,6 @@ import { setSyncDebugEnabled, syncLog } from "./log";
 /** 同步运行中需要实时显示到状态栏的步骤（→ i18n 键） */
 const SYNC_STATUS_STEP_KEYS: Partial<Record<SyncStatusType, string>> = {
   getting_remote_files_list: "sync.progress.getting_remote_files_list",
-  checking_password: "sync.progress.checking_password",
   getting_remote_extra_meta: "sync.progress.getting_remote_extra_meta",
   getting_local_meta: "sync.progress.getting_local_meta",
   generating_plan: "sync.progress.generating_plan",
@@ -297,6 +295,7 @@ export class SyncManager {
     this.unregisterVaultEvents();
     this.activeAuthModal?.close();
     this.activeAuthModal = null;
+    this.destroySyncRibbon();
     this.removeStatusBarItem();
   }
 
@@ -413,8 +412,17 @@ export class SyncManager {
     const s = this.plugin.data.settings.sync;
     this.autoScheduler.stop();
     this.unregisterVaultEvents();
+    this.destroySyncRibbon();
 
     if (!s.enabled) {
+      this.removeStatusBarItem();
+      return;
+    }
+
+    // 移动端单独禁用：用户在 iOS/Android 上手动关闭后，
+    // 该端不启动自动调度、不注册 vault 事件、状态栏也不显示、
+    // ribbon 也不创建。桌面端不受影响。
+    if (Platform.isMobileApp && s.mobileSyncEnabled === false) {
       this.removeStatusBarItem();
       return;
     }
@@ -423,6 +431,7 @@ export class SyncManager {
     // 但：modify handler 本身始终注册（还承担删除/重命名历史记录），
     // 只有 syncOnSaveEnabled 时才投递 onSaveModified() 给调度器。
     this.registerVaultEvents();
+    this.createSyncRibbon();
 
     // 自动周期同步 + 启动首次：仅 autoRunEveryMilliseconds > 0 时启动。
     // 周期关闭时不跑启动首次（按用户明确要求的行为矩阵）。
@@ -431,6 +440,23 @@ export class SyncManager {
     }
 
     this.updateStatusBar();
+  }
+
+  /** 创建 ribbon（同步入口按钮） */
+  private createSyncRibbon(): void {
+    if (this.syncRibbon) return;
+    this.syncRibbon = this.plugin.addRibbonIcon(
+      "cloud",
+      $t("sync.ribbon.tip"),
+      () => void this.syncRun("manual")
+    );
+  }
+
+  /** 销毁 ribbon（移动端禁用时调用） */
+  private destroySyncRibbon(): void {
+    if (!this.syncRibbon) return;
+    this.syncRibbon.remove();
+    this.syncRibbon = null;
   }
 
   /** 调度器的执行回调（纯内部：被 SyncAutoScheduler 持有） */
@@ -657,7 +683,7 @@ export class SyncManager {
     }
   }
 
-  /** 删除同步映射记录（prevSync 基线），用于授权账号/密码变更后强制全量比对 */
+  /** 删除同步映射记录（prevSync 基线），用于授权账号变更后强制全量比对 */
   async clearLocalSyncData(): Promise<void> {
     if (this.db !== null) {
       await clearAllPrevSyncRecordsByVault(this.db, this.vaultRandomID);
@@ -682,7 +708,7 @@ export class SyncManager {
 
   // ─────────────────────────── sync run ───────────────────────────
 
-  /** Vault Sync ribbon 元素（main.ts 创建后挂进来，同步中切换图标） */
+  /** Vault Sync ribbon 元素（applyEnabled 动态创建/销毁） */
   syncRibbon: HTMLElement | null = null;
 
   /** ribbon 图标随同步状态切换（移植自上游 setSyncIcon） */
@@ -701,7 +727,7 @@ export class SyncManager {
         })
       );
     } else {
-      setIcon(this.syncRibbon, "rotate-ccw");
+      setIcon(this.syncRibbon, "cloud");
       this.syncRibbon.setAttribute("aria-label", $t("sync.ribbon.tip"));
     }
   }
@@ -744,6 +770,13 @@ export class SyncManager {
       }
       return;
     }
+    // 移动端单独禁用：手动同步也被阻断
+    if (Platform.isMobileApp && s.mobileSyncEnabled === false) {
+      if (!silent) {
+        new Notice($t("sync.status.mobileDisabled"));
+      }
+      return;
+    }
     if (this.syncing) {
       if (!silent) {
         new Notice($t("sync.status.alreadySyncing"));
@@ -768,31 +801,18 @@ export class SyncManager {
     // 通知统一调度器：自动同步执行中（minInterval 起点在 finish 时落盘）。
     // 手动同步也标记——调度器 markRunFinished 是幂等的，不会造成问题。
     this.autoScheduler.markRunStarted();
-    // 与上游语义一致：空密码 = 不加密
-    const password = s.password;
     try {
       const client = this.getClient();
 
       this.setStatus("getting_remote_files_list");
       const listFromRemoteRes = await client.listFromRemote();
 
-      this.setStatus("checking_password");
-      const pwdCheck = await isPasswordOk(listFromRemoteRes.Contents, password);
-      if (!pwdCheck.ok) {
-        throw new Error(
-          $t("sync.error.passwordNotMatched", {
-            reason: String(pwdCheck.reason),
-          })
-        );
-      }
-
       this.setStatus("getting_remote_extra_meta");
       const remoteStates = await getRemoteStates(
         listFromRemoteRes.Contents,
         this.db,
         this.vaultRandomID,
-        "onedrive",
-        password
+        "onedrive"
       );
 
       this.setStatus("getting_local_meta");
@@ -825,7 +845,6 @@ export class SyncManager {
         this.plugin.app.vault.configDir,
         s.syncUnderscoreItems,
         s.skipSizeLargerThan,
-        password,
         s.syncDirection,
         s.conflictAction
       );
@@ -870,7 +889,6 @@ export class SyncManager {
           }
           await this.plugin.app.vault.adapter.trashLocal(p);
         },
-        password,
         s.lastSynced,
         s.concurrency,
         (items) => {

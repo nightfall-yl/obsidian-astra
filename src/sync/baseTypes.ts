@@ -99,14 +99,11 @@ export interface FileOrFolderMixedState {
   deltimeLocal?: number;
   deltimeRemote?: number;
   sizeLocal?: number;
-  sizeLocalEnc?: number;
   sizeRemote?: number;
-  sizeRemoteEnc?: number;
   changeRemoteMtimeUsingMapping?: boolean;
   changeLocalMtimeUsingMapping?: boolean;
   decision?: DecisionType;
   syncDone?: "done";
-  remoteEncryptedKey?: string;
   prevSync?: { mtime: number; size: number; keyType: "folder" | "file" };
 
   mtimeLocalFmt?: string;

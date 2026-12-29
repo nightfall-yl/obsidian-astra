@@ -174,12 +174,7 @@ export default class AstraDashboardPlugin extends Plugin {
     // Vault Sync（OneDrive 同步引擎移植自 third-party-sync；OAuth 回调始终注册）
     this.syncManager = new SyncManager(this);
     await this.syncManager.onload();
-    // Vault Sync ribbon（移植自上游：点击立即同步，同步中图标切换为 refresh-ccw）
-    this.syncManager.syncRibbon = this.addRibbonIcon(
-      "rotate-ccw",
-      $t("sync.ribbon.tip"),
-      () => void this.syncManager.syncRun("manual")
-    );
+    // ribbon 由 syncManager.applyEnabled() 动态创建/销毁（移动端禁用时隐藏）
     this.addCommand({
       id: "onedrive-sync",
       name: $t("sync.command.name"),

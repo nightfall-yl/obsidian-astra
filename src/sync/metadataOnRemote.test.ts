@@ -1,16 +1,11 @@
 /**
- * Unit tests for the vendored encrypt/metadataOnRemote modules
+ * Unit tests for the vendored metadataOnRemote module and base64url helpers.
  * Exercises the dependency replacements: rfc4648 → base64url helpers,
  * fast-equals → local deepEqual.
  */
 
 import { describe, expect, it } from "vitest";
 
-import {
-  decryptBase64urlToString,
-  encryptStringToBase64url,
-  getSizeFromOrigToEnc,
-} from "./encrypt";
 import { base64urlToBytes, bytesToBase64url } from "./misc";
 import {
   deserializeMetadataOnRemote,
@@ -40,42 +35,6 @@ describe("base64url helpers", () => {
       const decoded = base64urlToBytes(bytesToBase64url(new Uint8Array([b])));
       expect(Array.from(decoded)).toEqual([b]);
     }
-  });
-});
-
-describe("encryptStringToBase64url / decryptBase64urlToString", () => {
-  it("round-trips a UTF-8 string", async () => {
-    const text = "你好，astral-trek！emoji 🚀 ascii";
-    const enc = await encryptStringToBase64url(text, "hunter2");
-    expect(enc).not.toMatch(/[+/=]/);
-    const dec = await decryptBase64urlToString(enc, "hunter2");
-    expect(dec).toBe(text);
-  });
-
-  it("produces different ciphertexts per call (random salt/iv)", async () => {
-    const a = await encryptStringToBase64url("same text", "pw");
-    const b = await encryptStringToBase64url("same text", "pw");
-    expect(a).not.toBe(b);
-  });
-
-  it("fails to decrypt with a wrong password", async () => {
-    const enc = await encryptStringToBase64url("secret", "right-password");
-    await expect(
-      decryptBase64urlToString(enc, "wrong-password")
-    ).rejects.toThrow();
-  });
-});
-
-describe("getSizeFromOrigToEnc", () => {
-  it("adds salt + GCM tag + IV overhead", () => {
-    expect(getSizeFromOrigToEnc(0)).toBe(44);
-    expect(getSizeFromOrigToEnc(100)).toBe(144);
-  });
-
-  it("rejects invalid sizes", () => {
-    expect(() => getSizeFromOrigToEnc(-1)).toThrow();
-    expect(() => getSizeFromOrigToEnc(1.5)).toThrow();
-    expect(() => getSizeFromOrigToEnc(Number.NaN)).toThrow();
   });
 });
 

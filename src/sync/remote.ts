@@ -65,8 +65,6 @@ export class RemoteClient {
     fileOrFolderPath: string,
     vault: Vault,
     isRecursively: boolean = false,
-    password: string = "",
-    remoteEncryptedKey: string = "",
     foldersCreatedBefore: Set<string> | undefined = undefined,
     uploadRaw: boolean = false,
     rawContent: string | ArrayBuffer = ""
@@ -76,8 +74,6 @@ export class RemoteClient {
       fileOrFolderPath,
       vault,
       isRecursively,
-      password,
-      remoteEncryptedKey,
       foldersCreatedBefore,
       uploadRaw,
       rawContent
@@ -95,8 +91,6 @@ export class RemoteClient {
     fileOrFolderPath: string,
     vault: Vault,
     mtime: number,
-    password: string = "",
-    remoteEncryptedKey: string = "",
     skipSaving: boolean = false
   ) => {
     return await onedrive.downloadFromRemote(
@@ -104,22 +98,14 @@ export class RemoteClient {
       fileOrFolderPath,
       vault,
       mtime,
-      password,
-      remoteEncryptedKey,
       skipSaving
     );
   };
 
-  deleteFromRemote = async (
-    fileOrFolderPath: string,
-    password: string = "",
-    remoteEncryptedKey: string = ""
-  ) => {
+  deleteFromRemote = async (fileOrFolderPath: string) => {
     return await onedrive.deleteFromRemote(
       this.onedriveClient as onedrive.WrappedOnedriveClient,
-      fileOrFolderPath,
-      password,
-      remoteEncryptedKey
+      fileOrFolderPath
     );
   };
 

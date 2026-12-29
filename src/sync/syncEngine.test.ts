@@ -157,7 +157,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
     const r = assignOperationToFileInplaceV3Inner(
       mkState({ key: "note.md", ...existLocal }),
       kept(),
-      "",
       "incremental_push_and_delete_only"
     );
     expect(r.decision).toBe("uploadLocalToRemote");
@@ -167,7 +166,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
     const r = assignOperationToFileInplaceV3Inner(
       mkState({ key: "note.md", ...existRemote }),
       kept(),
-      "",
       "incremental_push_and_delete_only"
     );
     expect(r.decision).toBe("skipUploading");
@@ -181,7 +179,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "incremental_push_and_delete_only"
     );
     expect(r.decision).toBe("uploadLocalToRemote");
@@ -195,7 +192,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "incremental_push_and_delete_only"
     );
     expect(r.decision).toBe("uploadLocalDelHistToRemote");
@@ -205,7 +201,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
     const r = assignOperationToFileInplaceV3Inner(
       mkState({ key: "note.md", ...existLocal }),
       kept(),
-      "",
       "incremental_pull_and_delete_only"
     );
     expect(r.decision).toBe("skipUploading");
@@ -215,7 +210,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
     const r = assignOperationToFileInplaceV3Inner(
       mkState({ key: "note.md", ...existRemote }),
       kept(),
-      "",
       "incremental_pull_and_delete_only"
     );
     expect(r.decision).toBe("downloadRemoteToLocal");
@@ -229,7 +223,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "incremental_pull_and_delete_only"
     );
     expect(r.decision).toBe("keepRemoteDelHist");
@@ -243,7 +236,6 @@ describe("assignOperationToFileInplaceV3Inner — direction modes", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "incremental_pull_and_delete_only"
     );
     expect(r.decision).toBe("skipUploading");
@@ -264,7 +256,6 @@ describe("assignOperationToFileInplaceV3Inner — conflict resolution", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "bidirectional",
       "keep_larger"
     );
@@ -284,7 +275,6 @@ describe("assignOperationToFileInplaceV3Inner — conflict resolution", () => {
         prevSync: mkPrevSync("note.md", 500, 10),
       }),
       kept(),
-      "",
       "bidirectional",
       "keep_larger"
     );
@@ -388,38 +378,11 @@ describe("assignOperationToFileInplaceV3Inner — conflict resolution", () => {
         sizeRemote: 50,
       }),
       kept(),
-      "",
       "bidirectional",
       "keep_larger"
     );
     expect(rKeepNewer.decision).toBe("downloadRemoteToLocal");
     expect(rKeepLarger.decision).toBe("downloadRemoteToLocal");
-  });
-
-  it("encrypted mode: local empty file with prevSync still protects (when both sizes are available)", () => {
-    // The protection block requires r.sizeRemote !== undefined, so in real
-    // encrypted-mode scenarios (where remote plaintext size is unknown,
-    // sizeRemote=undefined) the block can't enter. But when both plaintext
-    // sizes happen to be known, the local-empty check is safe because
-    // password !== "" makes it short-circuit — it always pulls remote,
-    // assuming remote might be non-empty.
-    const r = assignOperationToFileInplaceV3Inner(
-      mkState({
-        key: "note.md",
-        existLocal: true,
-        existRemote: true,
-        mtimeLocal: 2000,
-        mtimeRemote: 1500,
-        sizeLocal: 0,
-        sizeRemote: 50,
-        sizeLocalEnc: 16,
-        sizeRemoteEnc: 32,
-        prevSync: mkPrevSync("note.md", 500, 42),
-      }),
-      kept(),
-      "p@s5w0rd"
-    );
-    expect(r.decision).toBe("downloadRemoteToLocal");
   });
 
   it("prevSync.size===0 baseline also protects (blanket rule, not wasNonEmpty)", () => {
@@ -478,7 +441,6 @@ describe("getSyncPlanV3 — integration", () => {
       ".obsidian",
       false,
       0,
-      "",
       syncDirection
     );
   };

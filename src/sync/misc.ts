@@ -203,26 +203,6 @@ export const base64urlToBytes = (text: string): Uint8Array => {
 };
 
 /**
- * https://stackoverflow.com/questions/18230217
- */
-export const getRandomIntInclusive = (min: number, max: number) => {
-  const randomBuffer = new Uint32Array(1);
-  getCrypto().getRandomValues(randomBuffer);
-  const randomNumber = (randomBuffer[0] ?? 0) / (0xffffffff + 1);
-  min = Math.ceil(min);
-  max = Math.floor(max);
-  return Math.floor(randomNumber * (max - min + 1)) + min;
-};
-
-/**
- * Random buffer
- */
-export const getRandomArrayBuffer = (byteLength: number) => {
-  const k = getCrypto().getRandomValues(new Uint8Array(byteLength));
-  return bufferToArrayBuffer(k);
-};
-
-/**
  * https://stackoverflow.com/questions/958908
  */
 export const reverseString = (x: string) => {

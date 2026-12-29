@@ -20,6 +20,9 @@ const segmenter = SegmenterCtor ? new SegmenterCtor("zh", { granularity: "word" 
 /** 词元白名单：字母/数字/下划线（含 CJK），过滤标点与空白 */
 const TOKEN_RE = /^[\p{L}\p{N}_]+$/u;
 
+/** CJK 统一表意文字区间（含扩展 A-F、兼容/注音/变体等常用子集） */
+const CJK_CHAR = /\p{Script=Han}/u;
+
 /** 拉丁变音组合符区间（NFD 分解后残留） */
 const LATIN_DIACRITICS_RE = /[\u0300-\u036f]/g;
 /** URL 识别（宽松：非空白且含协议或 www 前缀） */
@@ -30,6 +33,31 @@ function expandToken(token: string, out: string[]): void {
   const t = token.toLowerCase();
   if (t.length === 0 || t.length > 40 || !TOKEN_RE.test(t)) return;
   out.push(t);
+}
+
+/** 整段文本 → 额外 CJK bigram 兜底（ICU 词典切分不稳定）。
+ *  扫描原文中每段连续 2+ 中文字符，生成所有相邻两字组合。 */
+function cjkBigrams(text: string, out: string[]): void {
+  const normalized = text.toLowerCase();
+  let i = 0;
+  while (i < normalized.length) {
+    // 跳到下一个 CJK 字符
+    if (!CJK_CHAR.test(normalized[i]!)) {
+      i++;
+      continue;
+    }
+    // 收集连续 CJK 段
+    let j = i;
+    while (j < normalized.length && CJK_CHAR.test(normalized[j]!)) j++;
+    const segment = normalized.slice(i, j);
+    if (segment.length >= 2 && segment.length <= 40) {
+      for (let k = 0; k < segment.length - 1; k++) {
+        const bi = segment.slice(k, k + 2);
+        out.push(bi);
+      }
+    }
+    i = j;
+  }
 }
 
 /** 分词行为选项（对齐 omnisearch 同名设置） */
@@ -71,9 +99,13 @@ export function makeTokenizer(options: TokenizeOptions): (text: string) => strin
   return (text: string): string[] => {
     const normalized = stripDiacritics(text, options);
     const out: string[] = [];
+    // ① ICU 词级切分：中文/英文/数字等按词典语义切分
     for (const token of segmentTokens(normalized)) {
       expandToken(token, out);
     }
+    // ② CJK bigram 兜底：对整段原文中每段连续 2+ 中文字符，
+    //    生成所有相邻两字组合，弥补 ICU 切分不稳定的缺口
+    cjkBigrams(normalized, out);
     // URL 成词：整 URL（含路径分隔符）与其内部词都保留
     if (options.tokenizeUrls) {
       for (const match of normalized.matchAll(URL_RE)) {

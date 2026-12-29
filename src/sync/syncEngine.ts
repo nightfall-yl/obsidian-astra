@@ -5,9 +5,7 @@
  * - `p-queue` → local TaskQueue, `aggregate-error` → local MultiError;
  * - upstream `log` → local syncLog;
  * - strict-mode fixes (noUncheckedIndexedAccess) and explicit types;
- * - getRemoteStates: entries whose encrypted key fails to decrypt are skipped
- *   with a warning instead of aborting the whole sync (upstream threw) — this
- *   keeps sync usable after toggling encryption on an already-synced remote.
+ * - E2E encryption / password support removed (plaintext OneDrive sync only).
  */
 
 import type {
@@ -27,11 +25,6 @@ import type {
   SyncPlanType,
   SyncTriggerSourceType,
 } from "./baseTypes";
-import {
-  decryptBase64urlToString,
-  encryptStringToBase64url,
-  getSizeFromOrigToEnc,
-} from "./encrypt";
 import type {
   FileFolderHistoryRecord,
   InternalDBs,
@@ -76,105 +69,14 @@ export type SyncStatusType =
   | "getting_remote_files_list"
   | "getting_remote_extra_meta"
   | "getting_local_meta"
-  | "checking_password"
   | "generating_plan"
   | "syncing"
   | "cleaning"
   | "finish";
 
-export interface PasswordCheckType {
-  ok: boolean;
-  reason:
-    | "ok"
-    | "empty_remote"
-    | "password_matched"
-    | "password_not_matched"
-    | "invalid_text_after_decryption"
-    | "remote_not_encrypted_local_has_password"
-    | "no_password_both_sides";
-}
-
-export const isPasswordOk = async (
-  remote: RemoteItem[],
-  password: string = ""
-) => {
-  if (remote === undefined || remote.length === 0) {
-    // remote empty
-    return {
-      ok: true,
-      reason: "empty_remote",
-    } as PasswordCheckType;
-  }
-
-  // Check if metadata is stored unencrypted if the password is blank.
-  // Support both remotely-sync and legacy remotely-save metadata file names.
-  const remoteHasAnyPlainMetadata = remote.some(
-    (item) =>
-      item.key === DEFAULT_FILE_NAME_FOR_METADATAONREMOTE ||
-      item.key === DEFAULT_FILE_NAME_FOR_METADATAONREMOTE2 ||
-      item.key === LEGACY_FILE_NAME_FOR_METADATAONREMOTE ||
-      item.key === LEGACY_FILE_NAME_FOR_METADATAONREMOTE2
-  );
-  syncLog.debug(
-    "password is blank? ",
-    password == "",
-    " remote has metadata? ",
-    remoteHasAnyPlainMetadata
-  );
-
-  if (password == "") {
-    // No password: check if remote has unencrypted metadata
-    if (remoteHasAnyPlainMetadata) {
-      return {
-        ok: true,
-        reason: "no_password_both_sides",
-      } as PasswordCheckType;
-    }
-    // No password and no metadata - could be empty vault or all files unencrypted
-    // Try to find any file that could be metadata (not base64 encoded)
-    const couldBeMetadata = remote.some(
-      (item) => !item.key.includes(".") || item.key.endsWith(".json")
-    );
-    if (couldBeMetadata) {
-      return {
-        ok: true,
-        reason: "no_password_both_sides",
-      } as PasswordCheckType;
-    }
-    // Can't determine, but let sync continue
-    return {
-      ok: true,
-      reason: "no_password_both_sides",
-    } as PasswordCheckType;
-  }
-
-  // Has password: try to decrypt first file's key
-  const sanityCheckKey = remote[0]?.key;
-  if (sanityCheckKey === undefined) {
-    return {
-      ok: true,
-      reason: "empty_remote",
-    } as PasswordCheckType;
-  }
-  try {
-    await decryptBase64urlToString(sanityCheckKey, password);
-
-    return {
-      ok: true,
-      reason: "password_matched",
-    } as PasswordCheckType;
-  } catch {
-    return {
-      ok: false,
-      reason: "password_not_matched",
-    } as PasswordCheckType;
-  }
-};
-
 export const getRemoteMetadata = async (
   remote: RemoteItem[],
-  client: RemoteClient,
-  password: string = ""
+  client: RemoteClient
 ) => {
   if (remote === undefined) return undefined;
 
@@ -182,22 +84,7 @@ export const getRemoteMetadata = async (
   let metadataFiles: FileOrFolderMixedState[] = [];
 
   for (const entry of remote) {
-    const remoteEncryptedKey = entry.key;
-
-    let key = remoteEncryptedKey;
-
-    if (password !== "") {
-      try {
-        key = await decryptBase64urlToString(remoteEncryptedKey, password);
-      } catch (err) {
-        syncLog.warn(
-          `skip remote item whose key cannot be decrypted: ${remoteEncryptedKey}`,
-          err
-        );
-        continue;
-      }
-    }
-
+    const key = entry.key;
     if (
       key === DEFAULT_FILE_NAME_FOR_METADATAONREMOTE ||
       key === LEGACY_FILE_NAME_FOR_METADATAONREMOTE
@@ -207,9 +94,7 @@ export const getRemoteMetadata = async (
         existRemote: true,
         mtimeRemote: entry.lastModified,
         mtimeRemoteFmt: unixTimeToStr(entry.lastModified),
-        sizeRemote: password === "" ? entry.size : undefined,
-        sizeRemoteEnc: password === "" ? undefined : entry.size,
-        remoteEncryptedKey: remoteEncryptedKey,
+        sizeRemote: entry.size,
         changeRemoteMtimeUsingMapping: false,
       });
     }
@@ -228,7 +113,7 @@ export const getRemoteMetadata = async (
         keepByKey.add(file.key);
         return;
       }
-      void client.deleteFromRemote(file.key, password, file.remoteEncryptedKey ?? "");
+      void client.deleteFromRemote(file.key);
     });
   }
 
@@ -240,8 +125,7 @@ export const getRemoteStates = async (
   remote: RemoteItem[],
   db: InternalDBs,
   vaultRandomID: string,
-  remoteType: "onedrive",
-  password: string = ""
+  remoteType: "onedrive"
 ) => {
   const remoteStates = [] as FileOrFolderMixedState[];
 
@@ -250,23 +134,7 @@ export const getRemoteStates = async (
   }
 
   for (const entry of remote) {
-    const remoteEncryptedKey = entry.key;
-
-    let key = remoteEncryptedKey;
-
-    if (password !== "") {
-      try {
-        key = await decryptBase64urlToString(remoteEncryptedKey, password);
-      } catch (err) {
-        // e.g. a leftover plaintext file from before encryption was enabled:
-        // warn and skip instead of aborting the whole sync.
-        syncLog.warn(
-          `skip remote item whose key cannot be decrypted: ${remoteEncryptedKey}`,
-          err
-        );
-        continue;
-      }
-    }
+    let key = entry.key;
 
     const backwardMapping = await getSyncMetaMappingByRemoteKeyAndVault(
       remoteType,
@@ -284,17 +152,12 @@ export const getRemoteStates = async (
       const mtimeRemote =
         (backwardMapping.localMtime) || entry.lastModified;
 
-      // the backwardMapping.localSize is the file BEFORE encryption
-      // we want to split two sizes for comparation later
-
       r = {
         key: key,
         existRemote: true,
         mtimeRemote: mtimeRemote,
         mtimeRemoteFmt: unixTimeToStr(mtimeRemote),
         sizeRemote: backwardMapping.localSize,
-        sizeRemoteEnc: password === "" ? undefined : entry.size,
-        remoteEncryptedKey: remoteEncryptedKey,
         changeRemoteMtimeUsingMapping: true,
       };
     } else {
@@ -304,9 +167,7 @@ export const getRemoteStates = async (
         existRemote: true,
         mtimeRemote: entry.lastModified,
         mtimeRemoteFmt: unixTimeToStr(entry.lastModified),
-        sizeRemote: password === "" ? entry.size : undefined,
-        sizeRemoteEnc: password === "" ? undefined : entry.size,
-        remoteEncryptedKey: remoteEncryptedKey,
+        sizeRemote: entry.size,
         changeRemoteMtimeUsingMapping: false,
       };
     }
@@ -320,8 +181,7 @@ export const getRemoteStates = async (
 export const fetchMetadataFile = async (
   metadataFile: FileOrFolderMixedState,
   client: RemoteClient,
-  vault: Vault,
-  password: string = ""
+  vault: Vault
 ) => {
   if (metadataFile === undefined) {
     syncLog.debug("no metadata file, so no fetch");
@@ -334,8 +194,6 @@ export const fetchMetadataFile = async (
     metadataFile.key,
     vault,
     metadataFile.mtimeRemote ?? 0,
-    password,
-    metadataFile.remoteEncryptedKey ?? "",
     true
   );
   const metadata = deserializeMetadataOnRemote(buf);
@@ -417,8 +275,7 @@ const ensembleMixedStates = async (
   syncTrashDir: boolean,
   syncBookmarks: boolean,
   configDir: string,
-  syncUnderscoreItems: boolean,
-  password: string
+  syncUnderscoreItems: boolean
 ) => {
   const results = {} as Record<string, FileOrFolderMixedState>;
 
@@ -456,8 +313,6 @@ const ensembleMixedStates = async (
         mtimeLocal: mtimeLocal,
         mtimeLocalFmt: unixTimeToStr(mtimeLocal),
         sizeLocal: entry.stat.size,
-        sizeLocalEnc:
-          password === "" ? undefined : getSizeFromOrigToEnc(entry.stat.size),
       };
     } else if (entry instanceof TFolder) {
       key = `${entry.path}/`;
@@ -467,7 +322,6 @@ const ensembleMixedStates = async (
         mtimeLocal: undefined,
         mtimeLocalFmt: undefined,
         sizeLocal: 0,
-        sizeLocalEnc: password === "" ? undefined : getSizeFromOrigToEnc(0),
       };
     } else {
       throw Error(`unexpected ${JSON.stringify(entry)}`);
@@ -493,7 +347,6 @@ const ensembleMixedStates = async (
       cur.mtimeLocal = r.mtimeLocal;
       cur.mtimeLocalFmt = r.mtimeLocalFmt;
       cur.sizeLocal = r.sizeLocal;
-      cur.sizeLocalEnc = r.sizeLocalEnc;
     } else {
       r.existRemote = false;
       results[key] = r;
@@ -522,8 +375,6 @@ const ensembleMixedStates = async (
         mtimeLocal: mtimeLocal,
         mtimeLocalFmt: unixTimeToStr(mtimeLocal),
         sizeLocal: entry.size,
-        sizeLocalEnc:
-          password === "" ? undefined : getSizeFromOrigToEnc(entry.size),
       };
 
       const cur = results[key];
@@ -533,7 +384,6 @@ const ensembleMixedStates = async (
         cur.mtimeLocal = r.mtimeLocal;
         cur.mtimeLocalFmt = r.mtimeLocalFmt;
         cur.sizeLocal = r.sizeLocal;
-        cur.sizeLocalEnc = r.sizeLocalEnc;
       } else {
         r.existRemote = false;
         results[key] = r;
@@ -679,7 +529,6 @@ export const getSyncPlanV3 = async (
   configDir: string,
   syncUnderscoreItems: boolean,
   skipSizeLargerThan: number,
-  password: string = "",
   syncDirection: SyncDirectionType = "bidirectional",
   conflictAction: ConflictActionType = "keep_newer"
 ) => {
@@ -700,8 +549,7 @@ export const getSyncPlanV3 = async (
     syncTrashDir,
     syncBookmarks,
     configDir,
-    syncUnderscoreItems,
-    password
+    syncUnderscoreItems
   );
 
   // Add prevSync info to mixed states
@@ -741,7 +589,6 @@ export const getSyncPlanV3 = async (
         val,
         keptFolder,
         vault,
-        password,
         syncDirection
       );
     } else {
@@ -749,7 +596,6 @@ export const getSyncPlanV3 = async (
         val,
         keptFolder,
         skipSizeLargerThan,
-        password,
         syncDirection,
         conflictAction,
         remoteType
@@ -804,7 +650,6 @@ export const getSyncPlanV3 = async (
 export const assignOperationToFileInplaceV3Inner = (
   origRecord: FileOrFolderMixedState,
   keptFolder: Set<string>,
-  password: string = "",
   syncDirection: SyncDirectionType = "bidirectional",
   conflictAction: ConflictActionType = "keep_newer"
 ) => {
@@ -822,9 +667,6 @@ export const assignOperationToFileInplaceV3Inner = (
   const isPushOnlyMode = syncDirection === "incremental_push_and_delete_only";
   const isPullDeleteMode = syncDirection === "incremental_pull_and_delete_only";
   const isPushDeleteMode = syncDirection === "incremental_push_and_delete_only";
-
-  const sizeLocalComp = password === "" ? r.sizeLocal : r.sizeLocalEnc;
-  const sizeRemoteComp = password === "" ? r.sizeRemote : r.sizeRemoteEnc;
 
   // Sanity checks
   if (existLocal && (r.mtimeLocal === undefined || r.mtimeLocal <= 0)) {
@@ -861,11 +703,11 @@ export const assignOperationToFileInplaceV3Inner = (
       r.mtimeRemote !== undefined &&
       r.mtimeLocal > r.prevSync.mtime &&
       r.mtimeRemote > r.prevSync.mtime &&
-      sizeLocalComp !== undefined &&
-      sizeRemoteComp !== undefined &&
-      sizeLocalComp !== sizeRemoteComp
+      r.sizeLocal !== undefined &&
+      r.sizeRemote !== undefined &&
+      r.sizeLocal !== r.sizeRemote
     ) {
-      if (sizeLocalComp > sizeRemoteComp) {
+      if (r.sizeLocal > r.sizeRemote) {
         r.decision = "uploadLocalToRemote";
       } else {
         r.decision = "downloadRemoteToLocal";
@@ -878,22 +720,19 @@ export const assignOperationToFileInplaceV3Inner = (
     // its mtime is newer — regardless of prevSync baseline — and vice versa.
     // This catches both brand-new creation conflicts AND local "delete then
     // recreate" patterns (e.g. daily note plugins) that happen to have a
-    // stale prevSync record. In encrypted mode the remote plaintext size is
-    // unknowable, so that check is limited to plaintext syncs.
+    // stale prevSync record.
     if (
       !isPushOnlyMode &&
       !isPullOnlyMode &&
       r.sizeLocal !== undefined &&
-      r.sizeRemote !== undefined &&
-      sizeLocalComp !== undefined &&
-      sizeRemoteComp !== undefined
+      r.sizeRemote !== undefined
     ) {
-      if (r.sizeLocal === 0 && (password !== "" || sizeRemoteComp > 0)) {
+      if (r.sizeLocal === 0 && r.sizeRemote > 0) {
         r.decision = "downloadRemoteToLocal";
         keptFolder.add(getParentFolder(r.key));
         return r;
       }
-      if (password === "" && sizeRemoteComp === 0 && sizeLocalComp > 0) {
+      if (r.sizeRemote === 0 && r.sizeLocal > 0) {
         r.decision = "uploadLocalToRemote";
         keptFolder.add(getParentFolder(r.key));
         return r;
@@ -901,7 +740,7 @@ export const assignOperationToFileInplaceV3Inner = (
     }
     // Both exist - compare mtimes
     if (r.mtimeLocal === r.mtimeRemote) {
-      if (sizeLocalComp === sizeRemoteComp) {
+      if (r.sizeLocal === r.sizeRemote) {
         r.decision = "skipUploading";
       } else {
         // Same mtime but different sizes: ambiguous content. Pull modes
@@ -1023,7 +862,6 @@ const assignOperationToFileInplaceV3 = (
   origRecord: FileOrFolderMixedState,
   keptFolder: Set<string>,
   skipSizeLargerThan: number,
-  password: string = "",
   syncDirection: SyncDirectionType = "bidirectional",
   conflictAction: ConflictActionType = "keep_newer",
   remoteType: "onedrive" = "onedrive"
@@ -1031,7 +869,6 @@ const assignOperationToFileInplaceV3 = (
   const r = assignOperationToFileInplaceV3Inner(
     origRecord,
     keptFolder,
-    password,
     syncDirection,
     conflictAction
   );
@@ -1042,16 +879,14 @@ const assignOperationToFileInplaceV3 = (
   // sizes-conflict modal can resolve it. Mirrors the legacy planner's
   // decision matrix (branches 18-27).
   if (skipSizeLargerThan > 0 && !r.key.endsWith("/")) {
-    const sizeLocalComp = password === "" ? r.sizeLocal : r.sizeLocalEnc;
-    const sizeRemoteComp = password === "" ? r.sizeRemote : r.sizeRemoteEnc;
     const localTooLarge =
-      sizeLocalComp !== undefined && sizeLocalComp > skipSizeLargerThan;
+      r.sizeLocal !== undefined && r.sizeLocal > skipSizeLargerThan;
     const remoteTooLarge =
-      sizeRemoteComp !== undefined && sizeRemoteComp > skipSizeLargerThan;
+      r.sizeRemote !== undefined && r.sizeRemote > skipSizeLargerThan;
     if (r.decision === "uploadLocalToRemote") {
       if (localTooLarge) {
         r.decision =
-          remoteTooLarge || sizeRemoteComp === undefined
+          remoteTooLarge || r.sizeRemote === undefined
             ? "skipUploadingTooLarge"
             : "errorLocalTooLargeConflictRemote";
       } else if (remoteTooLarge) {
@@ -1066,16 +901,14 @@ const assignOperationToFileInplaceV3 = (
     }
   }
 
-  // OneDrive cannot store 0-byte files without E2E encryption (upstream
-  // limitation; encrypted payloads are never empty). Skip at the planning
-  // stage with a decision that is NEVER saved to prevSync, so the next sync
-  // still sees "local-only, never synced" instead of misreading the missing
+  // OneDrive cannot store 0-byte files (upstream limitation). Skip at the
+  // planning stage with a decision that is NEVER saved to prevSync, so the next
+  // sync still sees "local-only, never synced" instead of misreading the missing
   // remote copy as a remote deletion (which would trash the local empty file
   // in bidirectional mode). The stable loop is: upload planned -> skipped ->
   // no record -> replanned next time; the file simply stays local.
   if (
     remoteType === "onedrive" &&
-    password === "" &&
     r.decision === "uploadLocalToRemote" &&
     r.sizeLocal === 0
   ) {
@@ -1092,7 +925,6 @@ const assignOperationToFolderInplaceV3 = async (
   origRecord: FileOrFolderMixedState,
   keptFolder: Set<string>,
   _vault: Vault,
-  _password: string = "",
   _syncDirection: SyncDirectionType = "bidirectional"
 ) => {
   const r = origRecord;
@@ -1184,7 +1016,6 @@ export const doActualSyncV3 = async (
   sortedKeys: string[],
   sizesGoWrong: FileOrFolderMixedState[],
   localDeleteFunc: (key: string) => Promise<void>,
-  password: string = "",
   lastSynced?: number,
   concurrency: number = 1,
   callbackSizesGoWrong?: (items: FileOrFolderMixedState[]) => void,
@@ -1289,8 +1120,7 @@ export const doActualSyncV3 = async (
             client,
             db,
             vault,
-            localDeleteFunc,
-            password
+            localDeleteFunc
           );
 
           if (result.remoteMissing) {
@@ -1398,23 +1228,11 @@ export const uploadExtraMeta = async (
   vault: Vault,
   metadataFile: FileOrFolderMixedState | undefined,
   origMetadata: MetadataOnRemote | undefined,
-  deletions: DeletionOnRemote[],
-  password: string = ""
+  deletions: DeletionOnRemote[]
 ): Promise<number | undefined> => {
   void origMetadata;
+  void metadataFile;
   const key = DEFAULT_FILE_NAME_FOR_METADATAONREMOTE;
-  let remoteEncryptedKey = key;
-
-  if (password !== "") {
-    if (metadataFile === undefined) {
-      remoteEncryptedKey = "";
-    } else {
-      remoteEncryptedKey = metadataFile.remoteEncryptedKey ?? "";
-    }
-    if (remoteEncryptedKey === "") {
-      remoteEncryptedKey = await encryptStringToBase64url(key, password);
-    }
-  }
 
   const newMetadata: MetadataOnRemote = {
     deletions: deletions,
@@ -1428,8 +1246,6 @@ export const uploadExtraMeta = async (
     key,
     vault,
     false, // isRecursively
-    password,
-    remoteEncryptedKey,
     undefined, // foldersCreatedBefore
     true, // uploadRaw
     metadataContent // rawContent
@@ -1438,40 +1254,15 @@ export const uploadExtraMeta = async (
   return remoteObjMeta.lastModified;
 };
 
-/**
- * Forget snapshot entries for a key that no longer exists remotely.
- * `remoteEncryptedKey` differs from `key` only when E2E encryption is on —
- * snapshot keys then hold the encrypted path, so both forms must be dropped.
- */
-const forgetRemoteSnapshotEntries = async (
-  client: RemoteClient,
-  key: string,
-  remoteEncryptedKey: string
-) => {
-  await client.removeFromRemoteSnapshot(key);
-  if (remoteEncryptedKey !== "" && remoteEncryptedKey !== key) {
-    await client.removeFromRemoteSnapshot(remoteEncryptedKey);
-  }
-};
-
 const dispatchOperationToActual = async (
-  key: string,
+  _key: string,
   vaultRandomID: string,
   r: FileOrFolderMixedState,
   client: RemoteClient,
   db: InternalDBs,
   vault: Vault,
-  localDeleteFunc: (key: string) => Promise<void>,
-  password: string = ""
+  localDeleteFunc: (key: string) => Promise<void>
 ) => {
-  let remoteEncryptedKey = key;
-  if (password !== "") {
-    remoteEncryptedKey = r.remoteEncryptedKey ?? "";
-    if (remoteEncryptedKey === "") {
-      remoteEncryptedKey = await encryptStringToBase64url(key, password);
-    }
-  }
-
   if (r.decision === undefined) {
     throw Error(`unknown decision in ${JSON.stringify(r)}`);
   } else if (r.decision === "skipUploading") {
@@ -1481,10 +1272,10 @@ const dispatchOperationToActual = async (
       await localDeleteFunc(r.key);
     }
     if (r.existRemote) {
-      await client.deleteFromRemote(r.key, password, remoteEncryptedKey);
+      await client.deleteFromRemote(r.key);
       // Keep the delta snapshot in lockstep with the actual remote state: do
       // not wait for a later delta round to discover our own deletion.
-      await forgetRemoteSnapshotEntries(client, r.key, remoteEncryptedKey);
+      await client.removeFromRemoteSnapshot(r.key);
     }
     await clearDeleteRenameHistoryOfKeyAndVault(db, r.key, vaultRandomID);
   } else if (r.decision === "keepRemoteDelHist") {
@@ -1492,25 +1283,20 @@ const dispatchOperationToActual = async (
       await localDeleteFunc(r.key);
     }
     if (r.existRemote) {
-      await client.deleteFromRemote(r.key, password, remoteEncryptedKey);
+      await client.deleteFromRemote(r.key);
       // Keep the delta snapshot in lockstep with the actual remote state: do
       // not wait for a later delta round to discover our own deletion.
-      await forgetRemoteSnapshotEntries(client, r.key, remoteEncryptedKey);
+      await client.removeFromRemoteSnapshot(r.key);
     }
     await clearDeleteRenameHistoryOfKeyAndVault(db, r.key, vaultRandomID);
   } else if (r.decision === "uploadLocalToRemote") {
-    if (client.serviceType === "onedrive" && r.sizeLocal === 0 && password === "") {
-      // special treatment for empty files for OneDrive
-      // do nothing, skip empty file without encryption
-      // if it's empty folder, or it's encrypted file/folder, it continues to
-      // be uploaded.
+    if (client.serviceType === "onedrive" && r.sizeLocal === 0) {
+      // special treatment for empty files for OneDrive: skip upload
     } else {
       const remoteObjMeta = await client.uploadToRemote(
         r.key,
         vault,
-        false,
-        password,
-        remoteEncryptedKey
+        false
       );
       await upsertSyncMetaMappingDataByVault(
         client.serviceType,
@@ -1531,9 +1317,7 @@ const dispatchOperationToActual = async (
       await client.downloadFromRemote(
         r.key,
         vault,
-        r.mtimeRemote ?? 0,
-        password,
-        remoteEncryptedKey
+        r.mtimeRemote ?? 0
       );
     } catch (err) {
       // Self-healing: a stale remote snapshot entry can make a locally absent
@@ -1545,7 +1329,7 @@ const dispatchOperationToActual = async (
         syncLog.warn(
           `remote item not found (404), dropping it from the remote snapshot: ${r.key}`
         );
-        await forgetRemoteSnapshotEntries(client, r.key, remoteEncryptedKey);
+        await client.removeFromRemoteSnapshot(r.key);
         return true;
       }
       throw err;
@@ -1559,9 +1343,7 @@ const dispatchOperationToActual = async (
       const remoteObjMeta = await client.uploadToRemote(
         r.key,
         vault,
-        false,
-        password,
-        remoteEncryptedKey
+        false
       );
       await upsertSyncMetaMappingDataByVault(
         client.serviceType,
@@ -1582,10 +1364,10 @@ const dispatchOperationToActual = async (
       await localDeleteFunc(r.key);
     }
     if (r.existRemote) {
-      await client.deleteFromRemote(r.key, password, remoteEncryptedKey);
+      await client.deleteFromRemote(r.key);
       // Keep the delta snapshot in lockstep with the actual remote state: do
       // not wait for a later delta round to discover our own deletion.
-      await forgetRemoteSnapshotEntries(client, r.key, remoteEncryptedKey);
+      await client.removeFromRemoteSnapshot(r.key);
     }
     await clearDeleteRenameHistoryOfKeyAndVault(db, r.key, vaultRandomID);
   } else if (r.decision === "keepRemoteDelHistFolder") {
@@ -1593,10 +1375,10 @@ const dispatchOperationToActual = async (
       await localDeleteFunc(r.key);
     }
     if (r.existRemote) {
-      await client.deleteFromRemote(r.key, password, remoteEncryptedKey);
+      await client.deleteFromRemote(r.key);
       // Keep the delta snapshot in lockstep with the actual remote state: do
       // not wait for a later delta round to discover our own deletion.
-      await forgetRemoteSnapshotEntries(client, r.key, remoteEncryptedKey);
+      await client.removeFromRemoteSnapshot(r.key);
     }
     await clearDeleteRenameHistoryOfKeyAndVault(db, r.key, vaultRandomID);
   } else if (r.decision === "skipFolder") {
@@ -1604,8 +1386,8 @@ const dispatchOperationToActual = async (
   } else if (r.decision === "skipUploadingTooLarge") {
     // do nothing!
   } else if (r.decision === "skipUploadingOneDriveEmpty") {
-    // do nothing! Planned skip: OneDrive rejects 0-byte uploads without E2E
-    // encryption; no prevSync record is written for this decision.
+    // do nothing! Planned skip: OneDrive rejects 0-byte uploads; no prevSync
+    // record is written for this decision.
   } else if (r.decision === "skipDownloadingTooLarge") {
     // do nothing!
   } else if (r.decision === "skipUsingLocalDelTooLarge") {
@@ -1731,8 +1513,7 @@ async function syncIndividualItem(
   client: RemoteClient,
   db: InternalDBs,
   vault: Vault,
-  localDeleteFunc: (key: string) => Promise<void>,
-  password: string
+  localDeleteFunc: (key: string) => Promise<void>
 ) {
   syncLog.debug(`start syncing "${key}" with plan ${JSON.stringify(val)}`);
 
@@ -1743,8 +1524,7 @@ async function syncIndividualItem(
     client,
     db,
     vault,
-    localDeleteFunc,
-    password
+    localDeleteFunc
   );
 
   syncLog.debug(`finished ${key}`);

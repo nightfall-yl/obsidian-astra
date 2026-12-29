@@ -56,14 +56,14 @@ export function createMiniSearch(
   return new MiniSearch<SearchDoc>({
     fields: SEARCH_FIELDS,
     storeFields: SEARCH_STORE_FIELDS,
-    tokenize: tokenizeFn
+    tokenize: tokenizeFn,
   });
 }
 
 /* ================= 索引持久化：指纹与对账（纯函数） ================= */
 
 /** 缓存文件格式版本：序列化结构变更时递增，触发全量重建 */
-export const INDEX_FORMAT_VERSION = 1;
+export const INDEX_FORMAT_VERSION = 2;
 
 /** 参与索引内容指纹的设置（与 settings.ts needsRebuild 列表对齐） */
 export interface IndexFingerprintInput {

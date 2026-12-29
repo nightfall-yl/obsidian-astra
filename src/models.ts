@@ -170,8 +170,6 @@ export interface OneDriveSyncSettings {
   enabled: boolean;
   /** OneDrive 凭据与远端配置 */
   onedriveConfig: OnedriveConfig;
-  /** 端到端加密密码（空 = 不加密；与上游语义一致） */
-  password: string;
   /** 同步方向（5 种，含带删除变体；与上游一致） */
   syncDirection: SyncDirectionType;
   /** 冲突策略：保留较新 / 保留较大 */
@@ -200,6 +198,13 @@ export interface OneDriveSyncSettings {
   lastSynced: number;
   /** 是否在状态栏显示同步状态 */
   showStatusBar: boolean;
+  /**
+   * 移动端（iOS / Android）是否启用同步。
+   * 默认 true 与桌面行为一致；用户在移动端关闭后，
+   * 该端不再自动同步、手动同步也被阻断，
+   * 适合 vault 位于 iCloud 的用户（避免双同步打架）。
+   */
+  mobileSyncEnabled: boolean;
   /** 输出同步引擎调试日志 */
   debug: boolean;
 }
@@ -207,7 +212,6 @@ export interface OneDriveSyncSettings {
 export const DEFAULT_SYNC_SETTINGS: OneDriveSyncSettings = {
   enabled: true,
   onedriveConfig: { ...DEFAULT_ONEDRIVE_CONFIG },
-  password: "",
   syncDirection: "bidirectional",
   conflictAction: "keep_newer",
   deleteToWhere: "system_trash",
@@ -222,6 +226,7 @@ export const DEFAULT_SYNC_SETTINGS: OneDriveSyncSettings = {
   syncOnSaveEnabled: false,
   lastSynced: -1,
   showStatusBar: true,
+  mobileSyncEnabled: true,
   debug: false,
 };
 
@@ -674,6 +679,7 @@ export function normalizeSyncSettings(
   type SavedWithLegacy = Partial<OneDriveSyncSettings> & {
     syncOnSaveAfterMilliseconds?: number;
     initRunAfterMilliseconds?: number;
+    password?: string;
   };
   const legacy = (saved ?? {}) as SavedWithLegacy;
   const savedNewField = saved?.syncOnSaveEnabled;
@@ -682,8 +688,12 @@ export function normalizeSyncSettings(
   }
   delete legacy.syncOnSaveAfterMilliseconds;
   delete legacy.initRunAfterMilliseconds;
+  // 端到端加密/密码功能已移除：清理旧配置残留，避免写回 data.json
+  delete legacy.password;
   // 旧配置没有该字段 → 补默认开启（显式关闭才为 false）
   merged.showStatusBar = saved?.showStatusBar !== false;
+  // 移动端同步开关：旧配置没有该字段 → 补默认开启（显式关闭才为 false）
+  merged.mobileSyncEnabled = saved?.mobileSyncEnabled !== false;
   return merged;
 }
 

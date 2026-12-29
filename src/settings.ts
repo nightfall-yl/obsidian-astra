@@ -4,6 +4,8 @@ import { getRevokeAddr } from "./sync/remoteForOnedrive";
 import {
   AbstractInputSuggest,
   Modal,
+  Notice,
+  Platform,
   PluginSettingTab,
   Setting,
   SettingGroup,
@@ -955,6 +957,32 @@ function renderSearchSettings(searchEl: HTMLElement, plugin: AstraDashboardPlugi
           .onChange((v) => void update("fuzziness", v))
       );
   });
+
+  group.addSetting((setting) => {
+    setting
+      .setName($t("search.set.rebuild.name"))
+      .setDesc($t("search.set.rebuild.desc"))
+      .addButton((btn) =>
+        btn
+          .setButtonText($t("search.set.rebuild.button"))
+          .onClick(() => {
+            void (async () => {
+              btn.setDisabled(true);
+              btn.setButtonText($t("search.set.rebuild.rebuilding"));
+              try {
+                await plugin.searchService.rebuild();
+                new Notice($t("search.set.rebuild.done"));
+              } catch (err) {
+                console.error("[Astra] Rebuild search index failed", err);
+                new Notice($t("search.set.rebuild.failed"));
+              } finally {
+                btn.setDisabled(false);
+                btn.setButtonText($t("search.set.rebuild.button"));
+              }
+            })();
+          })
+      );
+  });
 }
 
 function parseExcludedFolders(value: string): string[] {
@@ -981,50 +1009,6 @@ const syncMultilineDesc = (text: string): DocumentFragment => {
   });
   return frag;
 };
-
-/** 修改密码确认（复刻上游 PasswordModal：修改会使既有加密文件失效的多点警示） */
-class SyncPasswordModal extends Modal {
-  constructor(
-    app: App,
-    private readonly onConfirm: () => Promise<void>
-  ) {
-    super(app);
-  }
-
-  onOpen(): void {
-    const { contentEl } = this;
-    contentEl.createEl("h3", { text: $t("modal_password_title") });
-    for (const key of [
-      "modal_password_shortdesc",
-      "modal_password_attn1",
-      "modal_password_attn2",
-      "modal_password_attn3",
-      "modal_password_attn4",
-      "modal_password_attn5",
-    ]) {
-      contentEl.createEl("p", { text: $t(key) });
-    }
-    new Setting(contentEl)
-      .addButton((b) =>
-        b.setButtonText($t("settings_cancel")).onClick(() => this.close())
-      )
-      .addButton((b) =>
-        b
-          .setButtonText($t("settings_confirm"))
-          .setCta()
-          .onClick(() => {
-            void (async () => {
-              await this.onConfirm();
-              this.close();
-            })();
-          })
-      );
-  }
-
-  onClose(): void {
-    this.contentEl.empty();
-  }
-}
 
 /** 同步 .obsidian 配置文件夹的二次确认（复刻上游 SyncConfigDirModal） */
 class SyncConfigDirConfirmModal extends Modal {
@@ -1178,9 +1162,6 @@ function renderSyncSettings(
         $t("settings_status_summary_desc", {
           service: "OneDrive",
           direction: $t(`syncdirection_short_${s.syncDirection}`),
-          encryption: s.password
-            ? $t("settings_status_encrypted")
-            : $t("settings_status_notencrypted"),
           lastsynced:
             s.lastSynced > 0
               ? (unixTimeToStr(s.lastSynced, "YYYY-MM-DD HH:mm:ss") ?? "—")
@@ -1191,31 +1172,6 @@ function renderSyncSettings(
 
   // ── 通用 ──
   const basicGroup = new SettingGroup(syncEl).setHeading($t("settings_basic"));
-
-  // 密码（上游语义：空 = 不加密；确认修改走 PasswordModal）
-  let newPassword = `${s.password}`;
-  basicGroup.addSetting((setting) => {
-    setting
-      .setName($t("settings_password"))
-      .setDesc($t("settings_password_desc"))
-      .addText((text) => {
-        text.inputEl.type = "password";
-        text.setValue(newPassword).onChange((value) => {
-          newPassword = value.trim();
-        });
-      })
-      .addButton((button) =>
-        button.setButtonText($t("settings_confirm")).onClick(() => {
-          if (newPassword === s.password) {
-            return;
-          }
-          new SyncPasswordModal(plugin.app, async () => {
-            s.password = newPassword;
-            await plugin.saveSettings();
-          }).open();
-        })
-      );
-  });
 
   // 同步方向（3 种；控件移到描述之后）
   let directionSetting: Setting | null = null;
@@ -1274,7 +1230,7 @@ function renderSyncSettings(
       );
   });
 
-  // 保存后同步延迟（独立布尔开关；固定 5s trailing debounce，不可调；两次自动同步间最小 30s 间隔）
+  // 保存后同步延迟（独立布尔开关；固定 5s trailing debounce，连续改动合并为一次；两次自动同步间最小 30s 间隔）
   basicGroup.addSetting((setting) => {
     setting
       .setName($t("settings_syncOnSave"))
@@ -1305,6 +1261,25 @@ function renderSyncSettings(
         })
       );
   });
+
+  // 移动端同步开关（仅在移动端显示；桌面端隐藏）
+  // 适合 vault 位于 iCloud 的用户：Mac/PC 正常同步，iOS 端关闭避免双同步打架
+  if (Platform.isMobileApp) {
+    basicGroup.addSetting((setting) => {
+      setting
+        .setName($t("settings_mobileSync"))
+        .setDesc($t("settings_mobileSync_desc"))
+        .addToggle((toggle) =>
+          toggle.setValue(s.mobileSyncEnabled).onChange((value) => {
+            void (async () => {
+              s.mobileSyncEnabled = value;
+              await plugin.saveSettings();
+              syncManager.applyEnabled();
+            })();
+          })
+        );
+    });
+  }
 
   // ── 同步 ──
   const whatGroup = new SettingGroup(syncEl).setHeading(

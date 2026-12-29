@@ -23,13 +23,7 @@ import {
   type OnedriveConfig,
   type RemoteItem,
 } from "./baseTypes";
-import { decryptArrayBuffer, encryptArrayBuffer } from "./encrypt";
-import {
-  bufferToArrayBuffer,
-  getRandomArrayBuffer,
-  getRandomIntInclusive,
-  mkdirpInVault,
-} from "./misc";
+import { bufferToArrayBuffer, mkdirpInVault } from "./misc";
 import { syncLog } from "./log";
 import {
   remoteSnapshotClear,
@@ -1187,19 +1181,13 @@ export const uploadToRemote = async (
   fileOrFolderPath: string,
   vault: Vault,
   isRecursively: boolean = false,
-  password: string = "",
-  remoteEncryptedKey: string = "",
   foldersCreatedBefore: Set<string> | undefined = undefined,
   uploadRaw: boolean = false,
   rawContent: string | ArrayBuffer = ""
 ) => {
   await client.init();
 
-  let uploadFile = fileOrFolderPath;
-  if (password !== "") {
-    uploadFile = remoteEncryptedKey;
-  }
-  uploadFile = getOnedrivePath(uploadFile, client.remoteBaseDir);
+  const uploadFile = getOnedrivePath(fileOrFolderPath, client.remoteBaseDir);
   syncLog.debug(`uploadFile=${uploadFile}`);
 
   const isFolder = fileOrFolderPath.endsWith("/");
@@ -1210,44 +1198,17 @@ export const uploadToRemote = async (
     if (uploadRaw) {
       throw Error(`you specify uploadRaw, but you also provide a folder key!`);
     }
-    // folder
-    if (password === "") {
-      // if not encrypted, mkdir a remote folder
-      if (foldersCreatedBefore?.has(uploadFile)) {
-        // created, pass
-      } else {
-        // https://stackoverflow.com/questions/56479865/creating-nested-folders-in-one-go-onedrive-api
-        // use PATCH to create folder recursively!!!
-        await client.patchJson(uploadFile, {
-          folder: {},
-          "@microsoft.graph.conflictBehavior": "replace",
-        });
-      }
-      const res = await getRemoteMeta(client, uploadFile);
-      return res;
-    } else {
-      // if encrypted,
-      // upload a fake, random-size file
-      // with the encrypted file name
-      const byteLengthRandom = getRandomIntInclusive(
-        1,
-        65536 /* max allowed */
-      );
-      const arrBufRandom = await encryptArrayBuffer(
-        getRandomArrayBuffer(byteLengthRandom),
-        password
-      );
-
-      // an encrypted folder is always small, we just use put here
-      await client.putArrayBuffer(
-        `${uploadFile}:/content?${new URLSearchParams({
-          "@microsoft.graph.conflictBehavior": "replace",
-        })}`,
-        arrBufRandom
-      );
-      const res = await getRemoteMeta(client, uploadFile);
-      return res;
+    // folder: mkdir a remote folder
+    if (!foldersCreatedBefore?.has(uploadFile)) {
+      // https://stackoverflow.com/questions/56479865/creating-nested-folders-in-one-go-onedrive-api
+      // use PATCH to create folder recursively!!!
+      await client.patchJson(uploadFile, {
+        folder: {},
+        "@microsoft.graph.conflictBehavior": "replace",
+      });
     }
+    const res = await getRemoteMeta(client, uploadFile);
+    return res;
   } else {
     // file
     // we ignore isRecursively parameter here
@@ -1261,10 +1222,7 @@ export const uploadToRemote = async (
     } else {
       localContent = await vault.adapter.readBinary(fileOrFolderPath);
     }
-    let remoteContent = localContent;
-    if (password !== "") {
-      remoteContent = await encryptArrayBuffer(localContent, password);
-    }
+    const remoteContent = localContent;
 
     // no need to create parent folders firstly, cool!
 
@@ -1352,8 +1310,6 @@ export const downloadFromRemote = async (
   fileOrFolderPath: string,
   vault: Vault,
   mtime: number,
-  password: string = "",
-  remoteEncryptedKey: string = "",
   skipSaving: boolean = false
 ) => {
   await client.init();
@@ -1369,16 +1325,8 @@ export const downloadFromRemote = async (
     // do nothing here
     return new ArrayBuffer(0);
   } else {
-    let downloadFile = fileOrFolderPath;
-    if (password !== "") {
-      downloadFile = remoteEncryptedKey;
-    }
-    downloadFile = getOnedrivePath(downloadFile, client.remoteBaseDir);
-    const remoteContent = await downloadFromRemoteRaw(client, downloadFile);
-    let localContent = remoteContent;
-    if (password !== "") {
-      localContent = await decryptArrayBuffer(remoteContent, password);
-    }
+    const downloadFile = getOnedrivePath(fileOrFolderPath, client.remoteBaseDir);
+    const localContent = await downloadFromRemoteRaw(client, downloadFile);
     if (!skipSaving) {
       await vault.adapter.writeBinary(fileOrFolderPath, localContent, {
         mtime: mtime,
@@ -1390,18 +1338,12 @@ export const downloadFromRemote = async (
 
 export const deleteFromRemote = async (
   client: WrappedOnedriveClient,
-  fileOrFolderPath: string,
-  password: string = "",
-  remoteEncryptedKey: string = ""
+  fileOrFolderPath: string
 ) => {
   if (fileOrFolderPath === "/") {
     return;
   }
-  let remoteFileName = fileOrFolderPath;
-  if (password !== "") {
-    remoteFileName = remoteEncryptedKey;
-  }
-  remoteFileName = getOnedrivePath(remoteFileName, client.remoteBaseDir);
+  const remoteFileName = getOnedrivePath(fileOrFolderPath, client.remoteBaseDir);
 
   await client.init();
   await client.deleteJson(remoteFileName);

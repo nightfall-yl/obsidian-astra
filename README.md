@@ -104,13 +104,13 @@ Keep the entire vault in sync with OneDrive. The engine is ported from an upstre
 
 - **Sync scope** — `.obsidian` config directory (off by default), `bookmarks.json` syncable independently, `.trash` (off by default), underscore-prefixed hidden files (off by default), per-file size limit.
 
-- **Safety guards** — Protection threshold: aborts the sync when the share of files to modify/delete exceeds the limit; optional password-based end-to-end encryption.
+- **Safety guards** — Protection threshold: aborts the sync when the share of files to modify/delete exceeds the limit.
 
 - **Triggers** — Manual (ribbon button / command), scheduled, delayed after startup, debounced on note save, remote-change detection — each independently configurable or disableable.
 
 - **Status feedback** — Status bar shows relative time of last sync (auto-refresh every 30s) and live sync steps; the "Astra Sync" ribbon icon switches while syncing.
 
-> **Data safety**: your Markdown files in the vault remain the single source of truth; Vault Sync is optional, with end-to-end encryption, a protection threshold, and revocable OAuth authorization.
+> **Data safety**: your Markdown files in the vault remain the single source of truth; Vault Sync is optional, with a protection threshold and revocable OAuth authorization.
 
 ### Markdown+
 
@@ -172,7 +172,7 @@ Settings are available both as an Obsidian plugin settings tab and via the gear 
 
 - **Vault Search** — A single group of 7 options: excerpt display, highlight matches, fuzziness, jump to match, etc. (index scope and result weights are fixed to built-in defaults).
 
-- **Vault Sync** — 4 groups: Status (authorization & last sync), General (direction & triggers), Scope (what to sync), Advanced (safety guards & encryption).
+- **Vault Sync** — 4 groups: Status (authorization & last sync), General (direction & triggers), Scope (what to sync), Advanced (safety guards).
 
 ## Data Format
 
