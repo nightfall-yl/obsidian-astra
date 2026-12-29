@@ -24,7 +24,7 @@
 - **Vault Sync 设置描述语调整**：中英文「自动同步」与「保存后同步延迟」描述语同步更新，明确 5 秒防抖合并连续改动、关闭后保存不再触发同步。
 - **Vault Sync ribbon 图标**：普通态改为 `cloud`，同步中仍为 `refresh-ccw`。
 - **清理死 i18n key**：中英文各移除 509 个无引用 key（含旧 Dashboard 与 Remotely Save 移植遗留），仅保留实际使用与动态拼接的 key。
-- **README Obsidian 版本徽章自动同步**：`version-bump.mjs` 按 `manifest.minAppVersion` 自动同步中英文 README 的最低版本徽章，徽章更新为 `1.11.4+`。
+- **README 版本徽章自动同步**：`version-bump.mjs` 按 `manifest.json` 自动同步中英文 README 的 Version 与 Obsidian 最低版本徽章（分别为 `26.3.10` / `1.11.4+`），避免动态徽章受 CDN 缓存影响在发版后短暂显示旧版本号。
 
 
 ## [26.3.8] - 2026-11-13

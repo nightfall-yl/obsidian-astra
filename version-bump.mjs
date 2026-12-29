@@ -19,16 +19,22 @@ if (!versions[pkg.version]) {
 writeFileSync("manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
 writeFileSync("versions.json", `${JSON.stringify(versions, null, 2)}\n`);
 
-// Sync the Obsidian minimum-version badge in READMEs from manifest.minAppVersion
-// (the Version badge is already dynamic via shields.io GitHub Releases).
+// Sync version badges in READMEs from manifest.json.
+// Static shields.io badges avoid the 5-minute CDN cache lag of the dynamic
+// GitHub Releases endpoint right after a release is published.
 for (const readme of ["README.md", "README_zh-CN.md"]) {
   const original = readFileSync(readme, "utf8");
-  const updated = original.replace(
-    /(img\.shields\.io\/badge\/Obsidian-)[^()\s"'<>]+(%2B-[a-z]+\))/gi,
-    `$1${manifest.minAppVersion}$2`
-  );
+  const updated = original
+    .replace(
+      /https:\/\/img\.shields\.io\/(?:github\/v\/release\/nightfall-yl\/obsidian-astra\?label=version|badge\/version-[^()\s"'<>]+)/gi,
+      `https://img.shields.io/badge/version-${manifest.version}-blue`
+    )
+    .replace(
+      /(img\.shields\.io\/badge\/Obsidian-)[^()\s"'<>]+(%2B-[a-z]+\))/gi,
+      `$1${manifest.minAppVersion}$2`
+    );
   if (updated !== original) {
     writeFileSync(readme, updated);
-    console.log(`${readme}: synced Obsidian badge to ${manifest.minAppVersion}+`);
+    console.log(`${readme}: synced badges to ${manifest.version} / Obsidian ${manifest.minAppVersion}+`);
   }
 }

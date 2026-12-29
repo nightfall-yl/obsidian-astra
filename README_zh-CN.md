@@ -2,7 +2,7 @@
 
 一体化工作台：看板、库内搜索、OneDrive 同步与 Markdown 增强。
 
-[![Version](https://img.shields.io/github/v/release/nightfall-yl/obsidian-astra?label=version)](https://github.com/nightfall-yl/obsidian-astra) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.4%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-26.3.10-blue)](https://github.com/nightfall-yl/obsidian-astra) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.4%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) | 简体中文
 
