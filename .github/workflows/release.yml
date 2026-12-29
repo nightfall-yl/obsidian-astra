@@ -29,8 +29,9 @@ jobs:
       - name: Find previous tag for release notes
         id: prev
         run: |
-          # List all tags sorted ascending by semver, keep only those < current tag, take the last one
-          PREV=$(git tag --sort=version:refname | grep -Fxv "$GITHUB_REF_NAME" | awk -v cur="$GITHUB_REF_NAME" 'BEGIN{p=""} {if ($0 < cur) p=$0} END{print p}')
+          # git tag --sort=version:refname orders tags numerically (26.3.9 < 26.3.10);
+          # take the entry immediately preceding the current tag in that order.
+          PREV=$(git tag --sort=version:refname | awk -v cur="$GITHUB_REF_NAME" '$0 == cur {print p; exit} {p=$0}')
           echo "previous_tag=${PREV}" >> "$GITHUB_OUTPUT"
           echo "Previous tag resolved to: ${PREV:-<none>}"
       - name: Attest release assets
