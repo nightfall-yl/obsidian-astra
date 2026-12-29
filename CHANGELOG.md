@@ -5,7 +5,7 @@
 > 说明：本更新日志自 `26.1.1` 起维护。
 
 
-## [26.3.9] - 2026-12-29
+## [26.3.10] - 2026-12-29
 
 ### 新增
 - **Vault Sync 移动端独立开关**：新增「在本机启用 Vault Sync」设置项，仅在 iOS/Android 端显示。关闭后该端不再自动同步、手动同步也被阻断（弹 Notice 提示），ribbon 图标与状态栏条目同步隐藏；桌面端完全不受影响。适合 vault 位于 iCloud 的用户（避免 iCloud 与 OneDrive 双同步打架）。
@@ -14,6 +14,7 @@
 
 ### 修复
 - **同步配置文件夹二次确认 Modal 取消后 guard 未重置**：用户点取消后再次打开开关，条件判断跳过确认分支，导致 toggle UI 显示已开但 data.json 未写入。修复为 onCancel 回调里同时重置 `pendingConfirm` + `toggle.setValue(false)`。
+- **TokenStorage 读取 SecretStorage 异常保护**：`readFromSecretStorage()` 增加 try/catch，读取失败时降级走 legacy token 迁移或未鉴权分支，避免异常中断 `SyncManager.onload` 与插件加载。
 
 ### 调整
 - **同步配置文件夹确认 Modal 文案与布局**：标题改为「注意」，正文改为三条 `<ul><li>` 要点列表（注意事项 / 风险提示 / 确认按钮说明），列表项间距 0.5em；确认按钮文案从错误的「您已开启配置文件夹的同步！」改为正确的「再次确认开启」。
@@ -23,6 +24,7 @@
 - **Vault Sync 设置描述语调整**：中英文「自动同步」与「保存后同步延迟」描述语同步更新，明确 5 秒防抖合并连续改动、关闭后保存不再触发同步。
 - **Vault Sync ribbon 图标**：普通态改为 `cloud`，同步中仍为 `refresh-ccw`。
 - **清理死 i18n key**：中英文各移除 509 个无引用 key（含旧 Dashboard 与 Remotely Save 移植遗留），仅保留实际使用与动态拼接的 key。
+- **README Obsidian 版本徽章自动同步**：`version-bump.mjs` 按 `manifest.minAppVersion` 自动同步中英文 README 的最低版本徽章，徽章更新为 `1.11.4+`。
 
 
 ## [26.3.8] - 2026-11-13

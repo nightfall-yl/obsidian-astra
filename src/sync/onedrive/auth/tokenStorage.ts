@@ -144,10 +144,21 @@ export class TokenStorage {
 
 	private readFromSecretStorage(): StoredTokens | null {
 		if (!this.app) return null;
-		const at = this.app.secretStorage.getSecret(SECRET_KEYS.accessToken);
-		const rt = this.app.secretStorage.getSecret(SECRET_KEYS.refreshToken);
-		const expiresAtStr = this.app.secretStorage.getSecret(SECRET_KEYS.expiresAt);
-		const expiresInStr = this.app.secretStorage.getSecret(SECRET_KEYS.expiresIn);
+		// 读失败（如 SecretStorage 不可用或平台安全存储异常）不应中断 onload，
+		// 降级为 null 以继续走 legacy 迁移 / 未鉴权分支。
+		let at: string | null;
+		let rt: string | null;
+		let expiresAtStr: string | null;
+		let expiresInStr: string | null;
+		try {
+			at = this.app.secretStorage.getSecret(SECRET_KEYS.accessToken);
+			rt = this.app.secretStorage.getSecret(SECRET_KEYS.refreshToken);
+			expiresAtStr = this.app.secretStorage.getSecret(SECRET_KEYS.expiresAt);
+			expiresInStr = this.app.secretStorage.getSecret(SECRET_KEYS.expiresIn);
+		} catch (err) {
+			syncLog.warn("TokenStorage: failed to read SecretStorage", err);
+			return null;
+		}
 		if (!at || !rt || !expiresAtStr) return null;
 		const expiresAt = Number(expiresAtStr);
 		const expiresIn = expiresInStr ? Number(expiresInStr) : 3600;
